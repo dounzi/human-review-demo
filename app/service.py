@@ -3,6 +3,7 @@ import sqlite3
 
 from app.models import TRANSITIONS, Order, OrderStatus
 from app.repository import OrderRepository
+from app.webhooks.outbox import WebhookOutbox
 
 
 class OrderNotFound(Exception):
@@ -20,6 +21,7 @@ class OrderService:
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
         self.repo = OrderRepository(conn)
+        self.outbox = WebhookOutbox(conn)
 
     def create_order(self, customer: str, amount_cts: int) -> Order:
         if amount_cts <= 0:
@@ -38,4 +40,7 @@ class OrderService:
             order = self.get_order(order_id)
             if target not in TRANSITIONS[order.status]:
                 raise InvalidTransition(order.status, target)
-            return self.repo.update_status(order_id, target)
+            updated = self.repo.update_status(order_id, target)
+            # Même transaction que l'UPDATE : statut et livraisons sont écrits ensemble (D2).
+            self.outbox.enqueue_status_change(updated, previous=order.status)
+            return updated
