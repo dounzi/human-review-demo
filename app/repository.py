@@ -1,12 +1,8 @@
 """Persistance des commandes."""
 import sqlite3
-from datetime import datetime, timezone
 
+from app.clock import now_iso
 from app.models import Order, OrderStatus
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _row_to_order(row: sqlite3.Row) -> Order:
@@ -25,7 +21,7 @@ class OrderRepository:
         self.conn = conn
 
     def insert(self, customer: str, amount_cts: int) -> Order:
-        now = _now()
+        now = now_iso()
         cur = self.conn.execute(
             "INSERT INTO orders (customer, amount_cts, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
             (customer, amount_cts, OrderStatus.PENDING.value, now, now),
@@ -39,6 +35,6 @@ class OrderRepository:
     def update_status(self, order_id: int, status: OrderStatus) -> Order:
         self.conn.execute(
             "UPDATE orders SET status = ?, updated_at = ? WHERE id = ?",
-            (status.value, _now(), order_id),
+            (status.value, now_iso(), order_id),
         )
         return self.get(order_id)
