@@ -1,6 +1,8 @@
 """API HTTP des commandes."""
+import asyncio
+
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.db import connect
@@ -54,7 +56,24 @@ def _subscription_view(sub: Subscription, with_secret: bool = False) -> dict:
 
 
 def create_app(db_path: str = ":memory:") -> FastAPI:
+    # Une seule connexion SQLite est partagée par tous les threads de FastAPI, et
+    # `with conn:` commite ou annule la transaction de la CONNEXION, pas du thread :
+    # deux requêtes entrelacées pourraient annuler ou valider le travail l'une de
+    # l'autre. On sérialise donc les requêtes (débit suffisant pour SQLite).
+    # Le verrou est attendu dans la boucle asyncio (middleware async) et non dans un
+    # thread du pool : attendre dans le pool l'épuiserait et figerait l'API dès
+    # 40 requêtes simultanées (la requête qui tient le verrou n'aurait plus de thread).
+    # Ce verrou suppose une seule boucle asyncio par application (cas d'uvicorn) :
+    # dans les tests concurrents, utiliser `with TestClient(app) as client`.
+    # Avec plusieurs processus uvicorn, chacun a son verrou : c'est alors SQLite
+    # qui arbitre entre processus.
+    db_lock = asyncio.Lock()
     app = FastAPI(title="Orders")
+
+    @app.middleware("http")
+    async def serialize_requests(request: Request, call_next):
+        async with db_lock:
+            return await call_next(request)
     conn = connect(db_path)
     service = OrderService(conn)
     subscriptions = SubscriptionService(conn)
